@@ -1,0 +1,95 @@
+{
+  "projects": [
+    {
+      "projectId": "gmeH6XgPaBtkt51HunAo4g",
+      "version": "18.33.0",
+      "dependencies": {},
+      "lang": "ts",
+      "fileLocks": [
+        {
+          "assetId": "gmeH6XgPaBtkt51HunAo4g",
+          "type": "projectCss",
+          "checksum": "ba4b0966546ba556d812a69f2f8e45b1"
+        },
+        {
+          "assetId": "gmeH6XgPaBtkt51HunAo4g",
+          "checksum": "12432bceef704021122cb8b3d2017760",
+          "type": "projectModule"
+        },
+        {
+          "assetId": "gmeH6XgPaBtkt51HunAo4g",
+          "checksum": "17558fc177853b5e32bb65f71d30ebce",
+          "type": "styleTokensProvider"
+        }
+      ],
+      "codegenVersion": "0.0.3"
+    },
+    {
+      "projectId": "waGKKSXzmSj1iRpvSGNoZN",
+      "version": "latest",
+      "dependencies": {
+        "gmeH6XgPaBtkt51HunAo4g": "18.33.0"
+      },
+      "lang": "ts",
+      "fileLocks": [
+        {
+          "assetId": "waGKKSXzmSj1iRpvSGNoZN",
+          "checksum": "725a154098285a01380b4e8304e88444",
+          "type": "projectModule"
+        },
+        {
+          "assetId": "waGKKSXzmSj1iRpvSGNoZN",
+          "checksum": "972e932751f28cb7f562477538faaa1d",
+          "type": "styleTokensProvider"
+        },
+        {
+          "type": "renderModule",
+          "assetId": "6wLS_UiWbe75",
+          "checksum": "f0135580efc59a25a12b63e6db38e53e"
+        },
+        {
+          "type": "cssRules",
+          "assetId": "6wLS_UiWbe75",
+          "checksum": "f0135580efc59a25a12b63e6db38e53e"
+        },
+        {
+          "type": "renderModule",
+          "assetId": "Q8vWyi85NVdN",
+          "checksum": "f6619cdeb95426a600a9b741c8628c5f"
+        },
+        {
+          "type": "cssRules",
+          "assetId": "Q8vWyi85NVdN",
+          "checksum": "f6619cdeb95426a600a9b741c8628c5f"
+        },
+        {
+          "type": "icon",
+          "assetId": "V-26XZMP94gS",
+          "checksum": "e28f35d35c49fb208638fc227f947bb2"
+        },
+        {
+          "type": "icon",
+          "assetId": "eTTuNwEY04kK",
+          "checksum": "f4c9db303c95b59fdc610f8eebfc7016"
+        },
+        {
+          "type": "renderModule",
+          "assetId": "3yWr3pYjS5Hh",
+          "checksum": "8deca9e479ebcd1c6ef6a4614c8b5873"
+        },
+        {
+          "type": "cssRules",
+          "assetId": "3yWr3pYjS5Hh",
+          "checksum": "8deca9e479ebcd1c6ef6a4614c8b5873"
+        },
+        {
+          "assetId": "waGKKSXzmSj1iRpvSGNoZN",
+          "type": "projectCss",
+          "checksum": "0c780c48341b1b280aeb38b6828329dc"
+        }
+      ],
+      "codegenVersion": "0.0.3"
+    }
+  ],
+  "cliVersion": "0.1.386"
+}
