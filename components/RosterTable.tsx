@@ -247,32 +247,7 @@ export default function RosterTable({ onBack }: { onBack: () => void }) {
           m.id === existingMember.id ? (updatedRow as RosterMember) : m
         );
       }
-    } else if (cleanName && !existingMember && !isAutoRegistering.current) {
-      isAutoRegistering.current = true;
-      try {
-        const { data: inserted } = await supabase
-          .from('roster_members')
-          .insert({
-            roster_tab: 'rd_lr',
-            division: 'BM',
-            discord_username: cleanName,
-            discord_id: discordId,
-            avatar_url: avatarUrl,
-            roblox_username: '',
-            rank: 'Research Intern',
-            strikes: '0',
-            points: 0,
-          })
-          .select()
-          .single();
-
-        if (inserted) {
-          currentRoster = [...currentRoster, inserted as RosterMember];
-        }
-      } finally {
-        isAutoRegistering.current = false;
-      }
-    }
+    
 
     setMembers(currentRoster);
 
