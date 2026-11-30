@@ -112,6 +112,28 @@ export default function RosterTable({ onBack }: { onBack: () => void }) {
   const [createdRowIds, setCreatedRowIds] = useState<string[]>([]);
   const isAutoRegistering = useRef(false);
 
+  const storageKey = currentDiscordId || currentUser ? `bm_created_rows_${currentDiscordId || currentUser}` : '';
+
+  const rememberCreatedRow = (rowId: string) => {
+    setCreatedRowIds((prev) => {
+      const next = Array.from(new Set([...prev, rowId]));
+      if (storageKey && typeof window !== 'undefined') {
+        localStorage.setItem(storageKey, JSON.stringify(next));
+      }
+      return next;
+    });
+  };
+
+  const forgetCreatedRow = (rowId: string) => {
+    setCreatedRowIds((prev) => {
+      const next = prev.filter((id) => id !== rowId);
+      if (storageKey && typeof window !== 'undefined') {
+        localStorage.setItem(storageKey, JSON.stringify(next));
+      }
+      return next;
+    });
+  };
+
   const findKnownProfile = (
     discordUsername: string,
     rosterList: RosterMember[],
@@ -149,6 +171,16 @@ export default function RosterTable({ onBack }: { onBack: () => void }) {
     setCurrentUser(cleanName);
     setCurrentDiscordId(discordId);
     setCurrentAvatarUrl(avatarUrl);
+
+    const key = discordId || cleanName ? `bm_created_rows_${discordId || cleanName}` : '';
+    if (key && typeof window !== 'undefined') {
+      try {
+        const saved = JSON.parse(localStorage.getItem(key) || '[]');
+        if (Array.isArray(saved)) setCreatedRowIds(saved);
+      } catch {
+        // Ignore malformed localStorage
+      }
+    }
 
     const { data: modRows } = await supabase.from('mods').select('discord_username, discord_id');
     const modCheck = (modRows || []).some(
@@ -278,7 +310,6 @@ export default function RosterTable({ onBack }: { onBack: () => void }) {
     const label = row.discord_username || row.roblox_username || 'this empty row';
     if (!confirm(`Delete row for "${label}"?`)) return;
 
-    // Detach any edit_logs referencing this row so foreign keys do not block deletion
     await supabase.from('edit_logs').update({ member_id: null }).eq('member_id', row.id);
 
     const { error } = await supabase.from('roster_members').delete().eq('id', row.id);
@@ -295,7 +326,7 @@ export default function RosterTable({ onBack }: { onBack: () => void }) {
       edited_by: currentUser,
     });
 
-    setCreatedRowIds((prev) => prev.filter((id) => id !== row.id));
+    forgetCreatedRow(row.id);
     await loadData();
   };
 
@@ -306,6 +337,7 @@ export default function RosterTable({ onBack }: { onBack: () => void }) {
 
     const oldValue = String(row[editing.col as keyof RosterMember] ?? '');
     if (oldValue === editing.value) return setEditing(null);
+
     if (containsSlur(editing.value)) {
       alert('Your edit contains prohibited language and was blocked.');
       return;
@@ -321,7 +353,6 @@ export default function RosterTable({ onBack }: { onBack: () => void }) {
       cell_timestamps: updatedTimestamps,
     };
 
-    // If discord_username was edited, automatically attach matching avatar_url & discord_id if known
     if (editing.col === 'discord_username') {
       const profile = findKnownProfile(
         String(newValue),
@@ -394,13 +425,14 @@ export default function RosterTable({ onBack }: { onBack: () => void }) {
   const addMember = async () => {
     const discord = prompt('Discord Username:');
     if (!discord) return;
+    const roblox = prompt('Roblox Username (e.g. @username, or leave blank):') ?? '';
+
     if (containsSlur(discord) || containsSlur(roblox)) {
       alert('Username contains prohibited language and was blocked.');
       return;
     }
-    const roblox = prompt('Roblox Username (e.g. @username, or leave blank):') ?? '';
-    const isBcu = activeRoster === 'bcu_lr' || activeRoster === 'roster_4';
 
+    const isBcu = activeRoster === 'bcu_lr' || activeRoster === 'roster_4';
     const profile = findKnownProfile(
       discord,
       members,
@@ -435,7 +467,7 @@ export default function RosterTable({ onBack }: { onBack: () => void }) {
     }
 
     if (inserted) {
-      setCreatedRowIds((prev) => [...prev, inserted.id]);
+      rememberCreatedRow(inserted.id);
     }
     await loadData();
   };
@@ -505,7 +537,6 @@ export default function RosterTable({ onBack }: { onBack: () => void }) {
             : 'Locked'
         }
       >
-        {/* Top-left: days since last change */}
         {daysAgo !== null && (
           <span
             style={{
@@ -523,7 +554,6 @@ export default function RosterTable({ onBack }: { onBack: () => void }) {
           </span>
         )}
 
-        {/* Top-right: little box with number of changes today */}
         {todayEdits > 0 && (
           <span
             style={{
