@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { supabase } from '../lib/supabase';
+import { containsSlur } from '../lib/profanity';
 
 type SlotData = {
   slot_index: number;
@@ -12,11 +13,6 @@ type SlotData = {
 
 const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 const HOURS = Array.from({ length: 24 }, (_, i) => i);
-
-if (containsSlur(eventName)) {
-  alert('Event name contains prohibited language and was blocked.');
-  return;
-}
 
 // 0 = white, 1 = grey, 2 -> 7+ = progressively more blue (caps at 7)
 function getTileColor(count: number): string {
@@ -49,7 +45,7 @@ export default function Scheduler({ onBack }: { onBack: () => void }) {
   const [timezoneName, setTimezoneName] = useState('');
   const [offsetHours, setOffsetHours] = useState(0);
   const [editingSlot, setEditingSlot] = useState<{ slotIndex: number; value: string } | null>(null);
-  const [modEventMode, setModEventMode] = useState(false); // Helpful for mods on mobile
+  const [modEventMode, setModEventMode] = useState(false);
 
   const loadData = async () => {
     const { data: { session } } = await supabase.auth.getSession();
@@ -81,7 +77,6 @@ export default function Scheduler({ onBack }: { onBack: () => void }) {
   };
 
   useEffect(() => {
-    // Auto-detect user's PC/phone timezone on the client
     const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Local Time';
     const offset = Math.round(new Date().getTimezoneOffset() / 60);
     setTimezoneName(tz);
@@ -112,7 +107,6 @@ export default function Scheduler({ onBack }: { onBack: () => void }) {
       attendees: nextAttendees,
     };
 
-    // Optimistic UI update
     setSlots((prev) => ({ ...prev, [slotIndex]: updatedSlot }));
 
     const { error } = await supabase.from('scheduler_slots').upsert(
@@ -142,6 +136,11 @@ export default function Scheduler({ onBack }: { onBack: () => void }) {
     if (!editingSlot || !isMod) return;
     const { slotIndex, value } = editingSlot;
     const trimmed = value.trim();
+
+    if (containsSlur(trimmed)) {
+      alert('Event name contains prohibited language and was blocked.');
+      return;
+    }
 
     const existing = slots[slotIndex] || {
       slot_index: slotIndex,
@@ -421,7 +420,6 @@ export default function Scheduler({ onBack }: { onBack: () => void }) {
                           minHeight: '48px',
                         }}
                       >
-                        {/* Middle: Circle with count */}
                         <div
                           style={{
                             flex: 1,
@@ -451,7 +449,6 @@ export default function Scheduler({ onBack }: { onBack: () => void }) {
                           )}
                         </div>
 
-                        {/* Bottom: Event name or mod editor */}
                         {isEditingThis ? (
                           <input
                             autoFocus
