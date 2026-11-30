@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { supabase } from '../lib/supabase';
+import { containsSlur } from '../lib/profanity';
 
 type RosterTabId = 'rd_lr' | 'bcu_lr' | 'roster_3' | 'roster_4' | 'roster_5';
 
@@ -33,7 +34,7 @@ type RosterMember = {
 
 type EditLog = {
   id: string;
-  member_id?: string;
+  member_id?: string | null;
   target_discord_username: string;
   column_name: string;
   old_value: string;
@@ -104,26 +105,56 @@ export default function RosterTable({ onBack }: { onBack: () => void }) {
   const [backups, setBackups] = useState<BackupRow[]>([]);
   const [currentUser, setCurrentUser] = useState('');
   const [currentDiscordId, setCurrentDiscordId] = useState('');
+  const [currentAvatarUrl, setCurrentAvatarUrl] = useState('');
   const [isMod, setIsMod] = useState(false);
   const [editing, setEditing] = useState<{ id: string; col: string; value: string } | null>(null);
   const [undoStack, setUndoStack] = useState<UndoAction[]>([]);
+  const [createdRowIds, setCreatedRowIds] = useState<string[]>([]);
   const isAutoRegistering = useRef(false);
+
+  const findKnownProfile = (
+    discordUsername: string,
+    rosterList: RosterMember[],
+    sessionUser: string,
+    sessionDiscordId: string,
+    sessionAvatar: string
+  ) => {
+    const clean = discordUsername.trim().toLowerCase();
+    if (!clean) return { avatar_url: '', discord_id: '' };
+
+    if (sessionUser && clean === sessionUser.toLowerCase()) {
+      return { avatar_url: sessionAvatar, discord_id: sessionDiscordId };
+    }
+
+    const match = rosterList.find(
+      (m) =>
+        m.discord_username.trim().toLowerCase() === clean &&
+        Boolean(m.avatar_url || m.discord_id)
+    );
+
+    return {
+      avatar_url: match?.avatar_url || '',
+      discord_id: match?.discord_id || '',
+    };
+  };
 
   const loadData = async () => {
     const { data: { session } } = await supabase.auth.getSession();
     const meta = session?.user.user_metadata || {};
     const discordId = meta.provider_id || '';
+    const avatarUrl = meta.avatar_url || '';
     const rawName = meta.preferred_username || meta.user_name || meta.name || meta.full_name || '';
     const cleanName = rawName.split('#')[0];
 
     setCurrentUser(cleanName);
     setCurrentDiscordId(discordId);
+    setCurrentAvatarUrl(avatarUrl);
 
     const { data: modRows } = await supabase.from('mods').select('discord_username, discord_id');
     const modCheck = (modRows || []).some(
       (m) =>
         (m.discord_id && m.discord_id === discordId) ||
-        m.discord_username.toLowerCase() === cleanName.toLowerCase()
+        (cleanName && m.discord_username.toLowerCase() === cleanName.toLowerCase())
     );
     setIsMod(modCheck);
 
@@ -134,11 +165,37 @@ export default function RosterTable({ onBack }: { onBack: () => void }) {
 
     let currentRoster = (rosterData as RosterMember[]) || [];
 
+    // Sync avatar_url and discord_id across all rows belonging to the signed-in user
+    if (cleanName && (avatarUrl || discordId)) {
+      const rowsToSync = currentRoster.filter(
+        (m) =>
+          ((discordId && m.discord_id === discordId) ||
+            m.discord_username.toLowerCase() === cleanName.toLowerCase()) &&
+          ((avatarUrl && m.avatar_url !== avatarUrl) || (discordId && !m.discord_id))
+      );
+
+      for (const row of rowsToSync) {
+        const { data: synced } = await supabase
+          .from('roster_members')
+          .update({
+            discord_id: discordId || row.discord_id,
+            avatar_url: avatarUrl || row.avatar_url,
+          })
+          .eq('id', row.id)
+          .select()
+          .single();
+
+        if (synced) {
+          currentRoster = currentRoster.map((m) => (m.id === row.id ? (synced as RosterMember) : m));
+        }
+      }
+    }
+
     const existingMember = currentRoster.find(
       (m) =>
         (discordId && m.discord_id === discordId) ||
-        m.discord_username.toLowerCase() === cleanName.toLowerCase() ||
-        (m.roblox_username && m.roblox_username.toLowerCase() === cleanName.toLowerCase())
+        (cleanName && m.discord_username.toLowerCase() === cleanName.toLowerCase()) ||
+        (cleanName && m.roblox_username && m.roblox_username.toLowerCase() === cleanName.toLowerCase())
     );
 
     if (existingMember && discordId && !existingMember.discord_id) {
@@ -147,7 +204,7 @@ export default function RosterTable({ onBack }: { onBack: () => void }) {
         .update({
           discord_id: discordId,
           discord_username: cleanName,
-          avatar_url: meta.avatar_url || existingMember.avatar_url,
+          avatar_url: avatarUrl || existingMember.avatar_url,
         })
         .eq('id', existingMember.id)
         .select()
@@ -168,7 +225,7 @@ export default function RosterTable({ onBack }: { onBack: () => void }) {
             division: 'BM',
             discord_username: cleanName,
             discord_id: discordId,
-            avatar_url: meta.avatar_url || '',
+            avatar_url: avatarUrl,
             roblox_username: '',
             rank: 'Research Intern',
             strikes: '0',
@@ -211,7 +268,36 @@ export default function RosterTable({ onBack }: { onBack: () => void }) {
   const canEditRow = (row: RosterMember) =>
     isMod ||
     (currentDiscordId !== '' && row.discord_id === currentDiscordId) ||
-    row.discord_username.toLowerCase() === currentUser.toLowerCase();
+    (currentUser !== '' && row.discord_username.toLowerCase() === currentUser.toLowerCase());
+
+  const canDeleteRow = (row: RosterMember) =>
+    canEditRow(row) || createdRowIds.includes(row.id);
+
+  const deleteRow = async (row: RosterMember) => {
+    if (!canDeleteRow(row)) return;
+    const label = row.discord_username || row.roblox_username || 'this empty row';
+    if (!confirm(`Delete row for "${label}"?`)) return;
+
+    // Detach any edit_logs referencing this row so foreign keys do not block deletion
+    await supabase.from('edit_logs').update({ member_id: null }).eq('member_id', row.id);
+
+    const { error } = await supabase.from('roster_members').delete().eq('id', row.id);
+    if (error) {
+      alert(`Delete failed: ${error.message}`);
+      return;
+    }
+
+    await supabase.from('edit_logs').insert({
+      target_discord_username: row.discord_username || '(empty row)',
+      column_name: 'ROW DELETED',
+      old_value: row.discord_username || '(empty)',
+      new_value: 'Deleted',
+      edited_by: currentUser,
+    });
+
+    setCreatedRowIds((prev) => prev.filter((id) => id !== row.id));
+    await loadData();
+  };
 
   const saveEdit = async () => {
     if (!editing) return;
@@ -220,15 +306,37 @@ export default function RosterTable({ onBack }: { onBack: () => void }) {
 
     const oldValue = String(row[editing.col as keyof RosterMember] ?? '');
     if (oldValue === editing.value) return setEditing(null);
+    if (containsSlur(editing.value)) {
+      alert('Your edit contains prohibited language and was blocked.');
+      return;
+    }
 
     const oldTimestamps = { ...(row.cell_timestamps || {}) };
     const updatedTimestamps = { ...oldTimestamps, [editing.col]: new Date().toISOString() };
     const newValue =
       editing.col === 'points' ? (editing.value === '' ? 0 : Number(editing.value)) : editing.value;
 
+    const updatePayload: Record<string, unknown> = {
+      [editing.col]: newValue,
+      cell_timestamps: updatedTimestamps,
+    };
+
+    // If discord_username was edited, automatically attach matching avatar_url & discord_id if known
+    if (editing.col === 'discord_username') {
+      const profile = findKnownProfile(
+        String(newValue),
+        members.filter((m) => m.id !== row.id),
+        currentUser,
+        currentDiscordId,
+        currentAvatarUrl
+      );
+      if (profile.avatar_url) updatePayload.avatar_url = profile.avatar_url;
+      if (profile.discord_id) updatePayload.discord_id = profile.discord_id;
+    }
+
     const { error } = await supabase
       .from('roster_members')
-      .update({ [editing.col]: newValue, cell_timestamps: updatedTimestamps })
+      .update(updatePayload)
       .eq('id', row.id);
 
     if (error) {
@@ -247,7 +355,8 @@ export default function RosterTable({ onBack }: { onBack: () => void }) {
       ]);
       await supabase.from('edit_logs').insert({
         member_id: row.id,
-        target_discord_username: row.discord_username,
+        target_discord_username:
+          editing.col === 'discord_username' ? String(newValue) : row.discord_username,
         column_name: editing.col,
         old_value: oldValue,
         new_value: String(newValue),
@@ -284,22 +393,50 @@ export default function RosterTable({ onBack }: { onBack: () => void }) {
 
   const addMember = async () => {
     const discord = prompt('Discord Username:');
-    const roblox = prompt('Roblox Username (e.g. @username, or leave blank):') ?? '';
     if (!discord) return;
+    if (containsSlur(discord) || containsSlur(roblox)) {
+      alert('Username contains prohibited language and was blocked.');
+      return;
+    }
+    const roblox = prompt('Roblox Username (e.g. @username, or leave blank):') ?? '';
     const isBcu = activeRoster === 'bcu_lr' || activeRoster === 'roster_4';
-    await supabase.from('roster_members').insert({
-      roster_tab: activeRoster,
-      division: isBcu ? 'BCU' : 'BM',
-      discord_username: discord.trim(),
-      roblox_username: roblox.trim(),
-      rank: isBcu ? 'Cadet' : 'Research Intern',
-      strikes: '0',
-      points: 0,
-      events_hosted: '0',
-      assignments_hosted: '0',
-      tryouts_hosted: '0',
-      notes: '',
-    });
+
+    const profile = findKnownProfile(
+      discord,
+      members,
+      currentUser,
+      currentDiscordId,
+      currentAvatarUrl
+    );
+
+    const { data: inserted, error } = await supabase
+      .from('roster_members')
+      .insert({
+        roster_tab: activeRoster,
+        division: isBcu ? 'BCU' : 'BM',
+        discord_username: discord.trim(),
+        discord_id: profile.discord_id || null,
+        avatar_url: profile.avatar_url || '',
+        roblox_username: roblox.trim(),
+        rank: isBcu ? 'Cadet' : 'Research Intern',
+        strikes: '0',
+        points: 0,
+        events_hosted: '0',
+        assignments_hosted: '0',
+        tryouts_hosted: '0',
+        notes: '',
+      })
+      .select()
+      .single();
+
+    if (error) {
+      alert(`Failed to add member: ${error.message}`);
+      return;
+    }
+
+    if (inserted) {
+      setCreatedRowIds((prev) => [...prev, inserted.id]);
+    }
     await loadData();
   };
 
@@ -509,6 +646,7 @@ export default function RosterTable({ onBack }: { onBack: () => void }) {
                 {activeRoster === 'rd_lr' && (
                   <>
                     <tr style={{ background: '#f6b26b', color: '#fff', fontWeight: 700 }}>
+                      <th rowSpan={2} style={{ border: '1px solid #d1d5db', width: '28px' }}></th>
                       <th rowSpan={2} style={{ border: '1px solid #d1d5db', width: '36px' }}></th>
                       <th rowSpan={2} style={{ border: '1px solid #d1d5db', padding: '8px' }}>discord username</th>
                       <th rowSpan={2} style={{ border: '1px solid #d1d5db', padding: '8px' }}>roblox username</th>
@@ -530,6 +668,7 @@ export default function RosterTable({ onBack }: { onBack: () => void }) {
                 {activeRoster === 'bcu_lr' && (
                   <>
                     <tr style={{ background: '#f6b26b', color: '#fff', fontWeight: 700 }}>
+                      <th rowSpan={2} style={{ border: '1px solid #d1d5db', width: '28px' }}></th>
                       <th rowSpan={2} style={{ border: '1px solid #d1d5db', width: '36px' }}></th>
                       <th rowSpan={2} style={{ border: '1px solid #d1d5db', padding: '8px' }}>discord username</th>
                       <th rowSpan={2} style={{ border: '1px solid #d1d5db', padding: '8px' }}>roblox username</th>
@@ -549,25 +688,27 @@ export default function RosterTable({ onBack }: { onBack: () => void }) {
 
                 {activeRoster === 'roster_3' && (
                   <tr style={{ background: '#f6b26b', color: '#fff', fontWeight: 700 }}>
+                    <th style={{ border: '1px solid #d1d5db', width: '28px' }}></th>
                     <th style={{ border: '1px solid #d1d5db', width: '36px' }}></th>
                     <th style={{ border: '1px solid #d1d5db', padding: '8px', width: '12%' }}>discord username</th>
                     <th style={{ border: '1px solid #d1d5db', padding: '8px', width: '12%' }}>roblox username</th>
                     <th style={{ border: '1px solid #d1d5db', padding: '8px', width: '14%' }}>Rank</th>
                     <th style={{ border: '1px solid #d1d5db', padding: '8px', width: '11%' }}>Events Hosted</th>
                     <th style={{ border: '1px solid #d1d5db', padding: '8px', width: '13%' }}>Assignments Hosted</th>
-                    <th style={{ border: '1px solid #d1d5db', padding: '8px', width: '35%' }}>Notes</th>
+                    <th style={{ border: '1px solid #d1d5db', padding: '8px', width: '33%' }}>Notes</th>
                   </tr>
                 )}
 
                 {activeRoster === 'roster_4' && (
                   <tr style={{ background: '#f6b26b', color: '#fff', fontWeight: 700 }}>
+                    <th style={{ border: '1px solid #d1d5db', width: '28px' }}></th>
                     <th style={{ border: '1px solid #d1d5db', width: '36px' }}></th>
                     <th style={{ border: '1px solid #d1d5db', padding: '8px', width: '12%' }}>discord username</th>
                     <th style={{ border: '1px solid #d1d5db', padding: '8px', width: '12%' }}>roblox username</th>
                     <th style={{ border: '1px solid #d1d5db', padding: '8px', width: '14%' }}>Rank</th>
                     <th style={{ border: '1px solid #d1d5db', padding: '8px', width: '11%' }}>Events Hosted</th>
                     <th style={{ border: '1px solid #d1d5db', padding: '8px', width: '13%' }}>Tryouts Hosted</th>
-                    <th style={{ border: '1px solid #d1d5db', padding: '8px', width: '35%' }}>Notes</th>
+                    <th style={{ border: '1px solid #d1d5db', padding: '8px', width: '33%' }}>Notes</th>
                   </tr>
                 )}
               </thead>
@@ -575,6 +716,33 @@ export default function RosterTable({ onBack }: { onBack: () => void }) {
               <tbody>
                 {filteredMembers.map((row) => (
                   <tr key={row.id}>
+                    <td
+                      style={{
+                        border: '1px solid #d1d5db',
+                        padding: '2px',
+                        textAlign: 'center',
+                        width: '28px',
+                      }}
+                    >
+                      {canDeleteRow(row) && (
+                        <button
+                          onClick={() => deleteRow(row)}
+                          title="Delete row"
+                          style={{
+                            border: 'none',
+                            background: 'transparent',
+                            color: '#dc2626',
+                            fontWeight: 700,
+                            fontSize: '13px',
+                            cursor: 'pointer',
+                            padding: '2px 5px',
+                            lineHeight: 1,
+                          }}
+                        >
+                          ✕
+                        </button>
+                      )}
+                    </td>
                     <td style={{ border: '1px solid #d1d5db', padding: '2px', textAlign: 'center' }}>
                       {row.avatar_url ? (
                         <img

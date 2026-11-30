@@ -13,6 +13,11 @@ type SlotData = {
 const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 const HOURS = Array.from({ length: 24 }, (_, i) => i);
 
+if (containsSlur(eventName)) {
+  alert('Event name contains prohibited language and was blocked.');
+  return;
+}
+
 // 0 = white, 1 = grey, 2 -> 7+ = progressively more blue (caps at 7)
 function getTileColor(count: number): string {
   if (count <= 0) return '#ffffff';
