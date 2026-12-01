@@ -68,7 +68,7 @@ const ROSTER_TABS: { id: RosterTabId; label: string; ready: boolean; accent: str
   { id: 'bcu_lr', label: 'BCU LRs', ready: true, accent: '#8e7cc3' },
   { id: 'roster_3', label: 'R&D HRs', ready: true, accent: '#6aa84f' },
   { id: 'roster_4', label: 'BCU HRs', ready: true, accent: '#674ea7' },
-  { id: 'roster_5', label: 'Roster 5 (Soon)', ready: false, accent: '#9ca3af' },
+  { id: 'roster_5', label: 'Who are you? 😂😂', ready: true, accent: '#9ca3af' },
 ];
 
 function getCellDecayColor(isoTimestamp?: string): string | undefined {
@@ -93,6 +93,7 @@ function isToday(isoTimestamp: string): boolean {
 }
 
 function getRankBg(tab: RosterTabId, rank: string): string {
+  if (tab === 'roster_5') return '#fecaca';
   if (tab === 'bcu_lr' || tab === 'roster_4') return '#d9d2e9';
   const r = (rank || '').toLowerCase();
   if (r.includes('junior')) return '#34a853';
@@ -186,6 +187,9 @@ export default function RosterTable({ onBack }: { onBack: () => void }) {
         localStorage.setItem(syncKey, String(Date.now()));
         if (data.updated) {
           await loadData(true);
+          if (data.roster_tab) {
+            setActiveRoster(data.roster_tab as RosterTabId);
+          }
         }
       }
     } catch {
@@ -282,19 +286,19 @@ export default function RosterTable({ onBack }: { onBack: () => void }) {
       }
     }
 
-    // First-time website login: create starter row and immediately import info from Biomedical Assets
+    // First-time website login: place in roster_5 ("Who are you? 😂😂") until bot verifies BM roles
     if (!existingMember && cleanName && !isAutoRegistering.current) {
       isAutoRegistering.current = true;
       const { data: insertedRow } = await supabase
         .from('roster_members')
         .insert({
-          roster_tab: 'rd_lr',
-          division: 'BM',
+          roster_tab: 'roster_5',
+          division: 'NONE',
           discord_username: cleanName,
           discord_id: discordId || null,
           avatar_url: avatarUrl || '',
           roblox_username: '',
-          rank: 'Research Intern',
+          rank: 'Checking roles...',
           strikes: '0',
           points: 0,
           events_hosted: '0',
@@ -307,11 +311,17 @@ export default function RosterTable({ onBack }: { onBack: () => void }) {
 
       if (insertedRow) {
         currentRoster = [...currentRoster, insertedRow as RosterMember];
+        setActiveRoster('roster_5');
         void syncUserFromSheet(discordId, cleanName, true);
       }
     } else if (existingMember && !skipSheetSync) {
-      // Subsequent days: check at most once every 12h for new Total Points added on the sheet
-      void syncUserFromSheet(discordId, cleanName, false);
+      if (existingMember.roster_tab === 'roster_5') {
+        setActiveRoster('roster_5');
+      }
+      // Force check if still waiting on role verification; otherwise check at most once every 12h
+      const needsRoleCheck =
+        existingMember.roster_tab === 'roster_5' && existingMember.rank === 'Checking roles...';
+      void syncUserFromSheet(discordId, cleanName, needsRoleCheck);
     }
 
     setMembers(currentRoster);
@@ -337,13 +347,20 @@ export default function RosterTable({ onBack }: { onBack: () => void }) {
     loadData();
   }, []);
 
-  const canEditRow = (row: RosterMember) =>
-    isMod ||
-    (currentDiscordId !== '' && row.discord_id === currentDiscordId) ||
-    (currentUser !== '' && row.discord_username.toLowerCase() === currentUser.toLowerCase());
+  // Users in roster_5 ("Who are you? 😂😂") get zero permissions unless they are a Mod
+  const canEditRow = (row: RosterMember) => {
+    if (row.roster_tab === 'roster_5') return isMod;
+    return (
+      isMod ||
+      (currentDiscordId !== '' && row.discord_id === currentDiscordId) ||
+      (currentUser !== '' && row.discord_username.toLowerCase() === currentUser.toLowerCase())
+    );
+  };
 
-  const canDeleteRow = (row: RosterMember) =>
-    canEditRow(row) || createdRowIds.includes(row.id);
+  const canDeleteRow = (row: RosterMember) => {
+    if (row.roster_tab === 'roster_5') return isMod;
+    return canEditRow(row) || createdRowIds.includes(row.id);
+  };
 
   const deleteRow = async (row: RosterMember) => {
     if (!canDeleteRow(row)) return;
@@ -373,7 +390,7 @@ export default function RosterTable({ onBack }: { onBack: () => void }) {
   const saveEdit = async () => {
     if (!editing) return;
     const row = members.find((m) => m.id === editing.id);
-    if (!row) return setEditing(null);
+    if (!row || !canEditRow(row)) return setEditing(null);
 
     const oldValue = String(row[editing.col as keyof RosterMember] ?? '');
     if (oldValue === editing.value) return setEditing(null);
@@ -473,6 +490,7 @@ export default function RosterTable({ onBack }: { onBack: () => void }) {
     }
 
     const isBcu = activeRoster === 'bcu_lr' || activeRoster === 'roster_4';
+    const isOutsiderTab = activeRoster === 'roster_5';
     const profile = findKnownProfile(
       discord,
       members,
@@ -485,12 +503,12 @@ export default function RosterTable({ onBack }: { onBack: () => void }) {
       .from('roster_members')
       .insert({
         roster_tab: activeRoster,
-        division: isBcu ? 'BCU' : 'BM',
+        division: isOutsiderTab ? 'NONE' : isBcu ? 'BCU' : 'BM',
         discord_username: discord.trim(),
         discord_id: profile.discord_id || null,
         avatar_url: profile.avatar_url || '',
         roblox_username: roblox.trim(),
-        rank: isBcu ? 'Cadet' : 'Research Intern',
+        rank: isOutsiderTab ? 'Guest' : isBcu ? 'Cadet' : 'Research Intern',
         strikes: '0',
         points: 0,
         events_hosted: '0',
@@ -574,7 +592,7 @@ export default function RosterTable({ onBack }: { onBack: () => void }) {
             ? `Last edited: ${new Date(timestamp).toLocaleString()} (${todayEdits}x today)`
             : editable
             ? 'Click to edit'
-            : 'Locked'
+            : 'Locked (No permissions)'
         }
       >
         {daysAgo !== null && (
@@ -781,6 +799,17 @@ export default function RosterTable({ onBack }: { onBack: () => void }) {
                     <th style={{ border: '1px solid #d1d5db', padding: '8px', width: '33%' }}>Notes</th>
                   </tr>
                 )}
+
+                {activeRoster === 'roster_5' && (
+                  <tr style={{ background: '#4b5563', color: '#fff', fontWeight: 700 }}>
+                    <th style={{ border: '1px solid #d1d5db', width: '28px' }}></th>
+                    <th style={{ border: '1px solid #d1d5db', width: '36px' }}></th>
+                    <th style={{ border: '1px solid #d1d5db', padding: '8px' }}>discord username</th>
+                    <th style={{ border: '1px solid #d1d5db', padding: '8px' }}>roblox username</th>
+                    <th style={{ border: '1px solid #d1d5db', padding: '8px' }}>Status</th>
+                    <th style={{ border: '1px solid #d1d5db', padding: '8px' }}>Notes</th>
+                  </tr>
+                )}
               </thead>
 
               <tbody>
@@ -866,6 +895,12 @@ export default function RosterTable({ onBack }: { onBack: () => void }) {
                       <>
                         {renderCell(row, 'events_hosted', '#ffffff', { textAlign: 'center' })}
                         {renderCell(row, 'tryouts_hosted', '#ffffff', { textAlign: 'center' })}
+                        {renderCell(row, 'notes', '#ffffff', { textAlign: 'left' })}
+                      </>
+                    )}
+
+                    {activeRoster === 'roster_5' && (
+                      <>
                         {renderCell(row, 'notes', '#ffffff', { textAlign: 'left' })}
                       </>
                     )}
