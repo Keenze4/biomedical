@@ -71,6 +71,61 @@ const ROSTER_TABS: { id: RosterTabId; label: string; ready: boolean; accent: str
   { id: 'roster_5', label: 'Who are you? 😂😂', ready: true, accent: '#9ca3af' },
 ];
 
+// Lower number = higher rank (displayed first)
+const RANK_ORDER: Record<string, number> = {
+  // Command / HRs
+  director: 1,
+  'deputy director': 2,
+  supervisor: 3,
+  'senior instructor': 4,
+  instructor: 5,
+  'trial instructor': 6,
+
+  // R&D LRs
+  'principal researcher': 7,
+  'senior researcher': 8,
+  researcher: 9,
+  'junior researcher': 10,
+  'research intern': 11,
+
+  // BCU LRs
+  'elite operative': 7,
+  'senior operative': 8,
+  operative: 9,
+  'junior operative': 10,
+  cadet: 11,
+
+  // Outsider statuses (roster_5)
+  overseer: 1,
+  guest: 2,
+  'non-bm member': 3,
+  'checking roles...': 4,
+  'not in server': 5,
+};
+
+function getRankWeight(rank?: string): number {
+  const clean = (rank || '').trim().toLowerCase();
+  return RANK_ORDER[clean] ?? 99;
+}
+
+function compareMembers(a: RosterMember, b: RosterMember): number {
+  const rankDiff = getRankWeight(a.rank) - getRankWeight(b.rank);
+  if (rankDiff !== 0) return rankDiff;
+
+  // ASCII/Unicode code-point order on lowercase puts numbers (0-9) first, then a -> z
+  const nameA = (a.discord_username || '').trim().toLowerCase();
+  const nameB = (b.discord_username || '').trim().toLowerCase();
+  if (nameA < nameB) return -1;
+  if (nameA > nameB) return 1;
+
+  const rbxA = (a.roblox_username || '').trim().toLowerCase();
+  const rbxB = (b.roblox_username || '').trim().toLowerCase();
+  if (rbxA < rbxB) return -1;
+  if (rbxA > rbxB) return 1;
+
+  return a.id.localeCompare(b.id);
+}
+
 function getCellDecayColor(isoTimestamp?: string): string | undefined {
   if (!isoTimestamp) return undefined;
   const diffDays = Math.floor((Date.now() - new Date(isoTimestamp).getTime()) / (1000 * 60 * 60 * 24));
@@ -229,10 +284,9 @@ export default function RosterTable({ onBack }: { onBack: () => void }) {
 
     const { data: rosterData } = await supabase
       .from('roster_members')
-      .select('*')
-      .order('discord_username', { ascending: true });
+      .select('*');
 
-    let currentRoster = (rosterData as RosterMember[]) || [];
+    let currentRoster = ((rosterData as RosterMember[]) || []).sort(compareMembers);
 
     // Sync avatar_url and discord_id across all rows belonging to the signed-in user
     if (cleanName && (avatarUrl || discordId)) {
@@ -310,7 +364,7 @@ export default function RosterTable({ onBack }: { onBack: () => void }) {
         .single();
 
       if (insertedRow) {
-        currentRoster = [...currentRoster, insertedRow as RosterMember];
+        currentRoster = [...currentRoster, insertedRow as RosterMember].sort(compareMembers);
         setActiveRoster('roster_5');
         void syncUserFromSheet(discordId, cleanName, true);
       }
@@ -324,7 +378,7 @@ export default function RosterTable({ onBack }: { onBack: () => void }) {
       void syncUserFromSheet(discordId, cleanName, needsRoleCheck);
     }
 
-    setMembers(currentRoster);
+    setMembers([...currentRoster].sort(compareMembers));
 
     const { data: logData } = await supabase
       .from('edit_logs')
@@ -533,7 +587,7 @@ export default function RosterTable({ onBack }: { onBack: () => void }) {
   const createBackup = async () => {
     await supabase.from('roster_backups').insert({
       created_by: currentUser,
-      snapshot: members,
+      snapshot: [...members].sort(compareMembers),
     });
     await loadData(true);
   };
@@ -546,7 +600,9 @@ export default function RosterTable({ onBack }: { onBack: () => void }) {
   };
 
   const isHrTab = activeRoster === 'roster_3' || activeRoster === 'roster_4';
-  const filteredMembers = members.filter((m) => (m.roster_tab || 'rd_lr') === activeRoster);
+  const filteredMembers = members
+    .filter((m) => (m.roster_tab || 'rd_lr') === activeRoster)
+    .sort(compareMembers);
   const currentTabMeta = ROSTER_TABS.find((t) => t.id === activeRoster)!;
 
   const renderCell = (
