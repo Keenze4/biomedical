@@ -60,6 +60,9 @@ type UndoAction = {
   oldTimestamps: Record<string, string>;
 };
 
+const BOT_SYNC_URL = 'https://bm-bot-cloud.onrender.com/sync-user';
+const SHEET_SYNC_INTERVAL_MS = 12 * 60 * 60 * 1000; // Once every 12 hours per user
+
 const ROSTER_TABS: { id: RosterTabId; label: string; ready: boolean; accent: string }[] = [
   { id: 'rd_lr', label: 'R&D LRs', ready: true, accent: '#8fce84' },
   { id: 'bcu_lr', label: 'BCU LRs', ready: true, accent: '#8e7cc3' },
@@ -160,7 +163,37 @@ export default function RosterTable({ onBack }: { onBack: () => void }) {
     };
   };
 
-  const loadData = async () => {
+  const syncUserFromSheet = async (discordId: string, discordUsername: string, force = false) => {
+    if ((!discordId && !discordUsername) || typeof window === 'undefined') return;
+
+    const syncKey = `bm_sheet_sync_${discordId || discordUsername.toLowerCase()}`;
+    if (!force) {
+      const lastSync = Number(localStorage.getItem(syncKey) || 0);
+      if (Date.now() - lastSync < SHEET_SYNC_INTERVAL_MS) return;
+    }
+
+    try {
+      const res = await fetch(BOT_SYNC_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          discord_id: discordId,
+          discord_username: discordUsername,
+        }),
+      });
+      const data = await res.json();
+      if (data?.ok) {
+        localStorage.setItem(syncKey, String(Date.now()));
+        if (data.updated) {
+          await loadData(true);
+        }
+      }
+    } catch {
+      // If Render is waking up, the bot's 60s background task will still catch new logins
+    }
+  };
+
+  const loadData = async (skipSheetSync = false) => {
     const { data: { session } } = await supabase.auth.getSession();
     const meta = session?.user.user_metadata || {};
     const discordId = meta.provider_id || '';
@@ -247,7 +280,39 @@ export default function RosterTable({ onBack }: { onBack: () => void }) {
           m.id === existingMember.id ? (updatedRow as RosterMember) : m
         );
       }
-    
+    }
+
+    // First-time website login: create starter row and immediately import info from Biomedical Assets
+    if (!existingMember && cleanName && !isAutoRegistering.current) {
+      isAutoRegistering.current = true;
+      const { data: insertedRow } = await supabase
+        .from('roster_members')
+        .insert({
+          roster_tab: 'rd_lr',
+          division: 'BM',
+          discord_username: cleanName,
+          discord_id: discordId || null,
+          avatar_url: avatarUrl || '',
+          roblox_username: '',
+          rank: 'Research Intern',
+          strikes: '0',
+          points: 0,
+          events_hosted: '0',
+          assignments_hosted: '0',
+          tryouts_hosted: '0',
+          notes: '',
+        })
+        .select()
+        .single();
+
+      if (insertedRow) {
+        currentRoster = [...currentRoster, insertedRow as RosterMember];
+        void syncUserFromSheet(discordId, cleanName, true);
+      }
+    } else if (existingMember && !skipSheetSync) {
+      // Subsequent days: check at most once every 12h for new Total Points added on the sheet
+      void syncUserFromSheet(discordId, cleanName, false);
+    }
 
     setMembers(currentRoster);
 
@@ -302,7 +367,7 @@ export default function RosterTable({ onBack }: { onBack: () => void }) {
     });
 
     forgetCreatedRow(row.id);
-    await loadData();
+    await loadData(true);
   };
 
   const saveEdit = async () => {
@@ -368,7 +433,7 @@ export default function RosterTable({ onBack }: { onBack: () => void }) {
         new_value: String(newValue),
         edited_by: currentUser,
       });
-      await loadData();
+      await loadData(true);
     }
     setEditing(null);
   };
@@ -393,7 +458,7 @@ export default function RosterTable({ onBack }: { onBack: () => void }) {
         new_value: last.oldValue,
         edited_by: currentUser,
       });
-      await loadData();
+      await loadData(true);
     }
   };
 
@@ -444,7 +509,7 @@ export default function RosterTable({ onBack }: { onBack: () => void }) {
     if (inserted) {
       rememberCreatedRow(inserted.id);
     }
-    await loadData();
+    await loadData(true);
   };
 
   const createBackup = async () => {
@@ -452,13 +517,13 @@ export default function RosterTable({ onBack }: { onBack: () => void }) {
       created_by: currentUser,
       snapshot: members,
     });
-    await loadData();
+    await loadData(true);
   };
 
   const restoreBackup = async (backup: BackupRow) => {
     if (!confirm('Restore roster to this backup?')) return;
     await supabase.from('roster_members').upsert(backup.snapshot);
-    await loadData();
+    await loadData(true);
     setSubView('sheet');
   };
 
