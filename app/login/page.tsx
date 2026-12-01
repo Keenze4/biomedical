@@ -8,6 +8,7 @@ export default function Login() {
     await supabase.auth.signInWithOAuth({
       provider: 'discord',
       options: {
+        scopes: 'identify',
         redirectTo: `${window.location.origin}/`,
       },
     });
